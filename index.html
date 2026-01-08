@@ -116,8 +116,9 @@
           <!-- No close X here, user must finish or cancel logic handles it -->
         </div>
         <div style="display: flex; flex-direction: column; gap: 15px;">
-           <div style="text-align:center; font-family:var(--font-dash); font-size:1.5rem; color:var(--highlight-color);">
-             <span id="finish-dist">0.0</span> km
+           <div style="text-align:center; font-family:var(--font-dash); color:var(--highlight-color); display:flex; justify-content:center; align-items:baseline; gap:5px;">
+             <input type="number" id="finish-dist" step="0.1" style="font-size:1.5rem; text-align:right; width:100px; background:transparent; border:none; border-bottom:2px solid var(--accent-color); color:var(--highlight-color); font-family:inherit;">
+             <span style="font-size:1rem;">km</span>
            </div>
            
            <label style="color:var(--text-muted); font-size:0.8rem;">Startadres</label>

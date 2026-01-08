@@ -83,5 +83,25 @@ export const Sync = {
       console.log('Online - flushing queue');
       this.flushQueue();
     });
+  },
+
+  async fetchLastOdometer() {
+    const settings = Store.getSettings();
+    if (!settings.webhookUrl || !navigator.onLine) return null;
+
+    try {
+      const response = await fetch(settings.webhookUrl, {
+        method: 'GET',
+        // Apps Script simple GET usually supports CORS if deployed as 'Anyone'
+      });
+      
+      if (response.ok) {
+        const data = await response.json();
+        return data.odometer ? parseFloat(data.odometer) : null;
+      }
+    } catch (e) {
+      console.warn('Could not fetch cloud odometer:', e);
+    }
+    return null;
   }
 };

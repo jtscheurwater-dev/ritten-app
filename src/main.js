@@ -44,10 +44,26 @@ let currentMode = 'business';
 let pendingTrip = null; // Used during finishing flow
 
 // Initialization
-function init() {
+async function init() {
   renderPresets();
   updateStats();
   updateOdometerUI();
+  
+  // Cloud Sync (Odometer)
+  if (navigator.onLine) {
+    Sync.fetchLastOdometer().then(odo => {
+      if (odo) {
+        const settings = Store.getSettings();
+        // Only update if cloud is ahead (or just trust cloud?)
+        // Let's trust cloud if it's different and non-zero
+        if (odo > (settings.odometer || 0)) {
+           settings.odometer = odo;
+           Store.saveSettings(settings);
+           updateOdometerUI();
+        }
+      }
+    });
+  }
   
   // Check active trip
   const activeTrip = Store.getActiveTrip();
@@ -143,48 +159,72 @@ async function handleMainAction() {
 }
 
 async function stopTrip() {
-  stopTracking();
-  setBtnState('loading', 'AFRONDEN...');
+  stopTracking(); // Stop tracking immediately
+  // Do NOT disable button or wait. Immediate feedback.
   
   const trip = Store.getActiveTrip();
   if (!trip) return resetUI();
 
+  // 1. Show Modal with current known values (or placeholders)
+  pendingTrip = trip;
+  populateFinishModal(trip, true); // true = isPartial/Loading
+  els.finishModal.classList.add('visible');
+  
+  // 2. Background Fetch (Address & OSRM)
+  resolveTripDetails(trip);
+}
+
+async function resolveTripDetails(trip) {
   try {
     const pos = await Geo.getCurrentPosition();
     trip.endTime = Date.now();
     trip.endLat = pos.coords.latitude;
     trip.endLon = pos.coords.longitude;
-    trip.endAddress = await Geo.getAddress(pos.coords.latitude, pos.coords.longitude);
-
+    
+    // UI Update: We have end lat/lon
+    // Start Address fetch
+    const addrPromise = Geo.getAddress(pos.coords.latitude, pos.coords.longitude);
+    
     // Smart Distance Check (OSRM)
-    let calculatedDist = 0;
-    try {
-      calculatedDist = await Geo.calculateRouteDistance(
-        trip.startLat, trip.startLon, 
-        trip.endLat, trip.endLon
-      );
-    } catch (e) { console.warn('OSRM failed', e); }
+    let distPromise = Promise.resolve(0);
+    if (trip.startLat && trip.startLon) {
+        distPromise = Geo.calculateRouteDistance(
+            trip.startLat, trip.startLon, 
+            trip.endLat, trip.endLon
+        ).catch(e => { console.warn(e); return 0; });
+    }
 
-    // Use OSRM if valid, else GPS
-    const proposedDist = calculatedDist > 0 ? calculatedDist : trip.distance;
-    trip.distance = proposedDist; // Preliminary
+    // Wait for both
+    const [endAddress, calculatedDist] = await Promise.all([addrPromise, distPromise]);
     
-    // OPEN FINISH MODAL
-    pendingTrip = trip;
-    populateFinishModal(trip);
-    els.finishModal.classList.add('visible');
+    trip.endAddress = endAddress;
     
+    // Update Trip Distance Logic
+    // Only update if OSRM gives a reasonable result (> 0), else keep GPS or User edit?
+    // We update the INPUT field if the user hasn't touched it? 
+    // For simplicity, let's update the underlying trip and refresh the view IF the modal is still open.
+    
+    if (pendingTrip === trip) {
+        // Update Address UI
+        els.finishEndAddr.value = endAddress;
+        
+        // Update Distance UI if OSRM is better
+        if (calculatedDist > 0) {
+            trip.distance = calculatedDist;
+            els.finishDist.value = calculatedDist.toFixed(1);
+        }
+    }
+
   } catch (e) {
-    console.error(e);
-    alert('Fout bij afronden.');
-    resetUI(); 
+    console.warn("Background resolution failed", e);
+    // If failed, we just stick with what we have
   }
 }
 
-function populateFinishModal(trip) {
-  els.finishDist.textContent = trip.distance.toFixed(1);
+function populateFinishModal(trip, isLoading = false) {
+  els.finishDist.value = trip.distance.toFixed(1);
   els.finishStartAddr.value = trip.startAddress || '';
-  els.finishEndAddr.value = trip.endAddress || '';
+  els.finishEndAddr.value = trip.endAddress || (isLoading ? 'Locatie bepalen...' : '');
   
   // Reset deviation
   els.deviationCheck.checked = false;
@@ -196,9 +236,7 @@ function populateFinishModal(trip) {
 function cancelFinish() {
   els.finishModal.classList.remove('visible');
   if (pendingTrip) {
-    // If we cancel finishing, we effectively resume the trip?
-    // Or do we just close the modal and stay "stopped" but pending?
-    // For safety: Resume tracking
+    // If we cancel finishing, resume?
     resumeTrip(pendingTrip);
   }
 }
@@ -209,6 +247,11 @@ function confirmFinish() {
   const trip = pendingTrip;
   
   // Capture Inputs
+  const distInput = parseFloat(els.finishDist.value);
+  if (!isNaN(distInput)) {
+      trip.distance = distInput;
+  }
+
   trip.startAddress = els.finishStartAddr.value;
   trip.endAddress = els.finishEndAddr.value;
   
@@ -220,7 +263,8 @@ function confirmFinish() {
     trip.deviationReason = els.deviationReason.value;
   }
   
-  // Final Distance
+  // Final Distance (Input already includes base, add deviation?)
+  // Usually deviation is ON TOP of the route.
   trip.distance += extraKm;
   
   // Odometer Logic
@@ -230,6 +274,11 @@ function confirmFinish() {
   
   // Update Global Odometer
   settings.odometer = trip.endOdometer;
+  // Update Stats immediately
+  if (trip.type === 'private') {
+      settings.privateKmYear = (settings.privateKmYear || 0) + trip.distance;
+  }
+  
   Store.saveSettings(settings);
   
   // Save & Sync
@@ -237,9 +286,9 @@ function confirmFinish() {
   Store.clearActiveTrip();
   Store.addToHistory(trip);
   
-  updateStats();
-  resetUI();
+  updateStats(); // Refresh UI bars
   updateOdometerUI();
+  resetUI();
   
   els.finishModal.classList.remove('visible');
   pendingTrip = null;
