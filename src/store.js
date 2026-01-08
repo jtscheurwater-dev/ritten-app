@@ -41,16 +41,22 @@ export const Store = {
     
     // Default Mustang-themed Presets
     return [
-      { id: 'p1', name: '🏢 Werk', mode: 'business' },
-      { id: 'p2', name: '🤝 Klant', mode: 'business' },
-      { id: 'p3', name: '🏠 Thuis', mode: 'business' },
-      { id: 'p4', name: '🏋️ Sportschool', mode: 'private' }
+      { id: 'p1', name: '🏢 Werk', mode: 'business', startAddress: 'Thuis', endAddress: 'Kantoor' },
+      { id: 'p2', name: '🤝 Klant', mode: 'business', startAddress: 'Kantoor', endAddress: '' },
+      { id: 'p3', name: '🏠 Thuis', mode: 'business', startAddress: 'Werk', endAddress: 'Thuis' },
+      { id: 'p4', name: '🏋️ Sportschool', mode: 'private', startAddress: 'Thuis', endAddress: 'Gym' }
     ];
   },
 
   savePreset(preset) {
     const list = this.getPresets();
-    list.push({ ...preset, id: Date.now().toString() });
+    // Update if exists, else add
+    const index = list.findIndex(p => p.id === preset.id);
+    if (index >= 0) {
+      list[index] = preset;
+    } else {
+      list.push({ ...preset, id: Date.now().toString() });
+    }
     localStorage.setItem(this.KEYS.PRESETS, JSON.stringify(list));
   },
 
@@ -75,7 +81,7 @@ export const Store = {
 
   getSettings() {
     const defaults = {
-      lastOdometer: 0,
+      odometer: 10000, // Default start Odometer
       privateKmYear: 0,
       webhookUrl: 'https://script.google.com/macros/s/AKfycbwVO7DuRY2t6yeY9ixJ4j1X2Gb9q4wcVng3AAnmDM9Iw6xPnwG89SaDQ7L-5A752WTr/exec'
     };

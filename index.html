@@ -29,8 +29,13 @@
         <div class="speed-display"><span id="live-distance">0.0</span> <span class="unit">km</span></div>
         <div id="timer" class="timer-display hidden">00:00:00</div>
         
+        <!-- Odometer Display -->
+        <div style="margin-top: 10px; font-family: var(--font-dash); font-size: 1rem; color: var(--text-muted);">
+          ODO: <span id="odometer-display" style="color: var(--text-main);">000000</span>
+        </div>
+
         <!-- Private Limit Bar -->
-        <div class="limit-bar-container">
+        <div class="limit-bar-container" style="margin-top: 20px;">
           <div id="limit-bar" class="limit-bar"></div>
         </div>
         <div class="limit-label">
@@ -75,6 +80,76 @@
         </div>
         <div id="history-list" style="max-height: 300px; overflow-y: auto;">
           <!-- List items -->
+        </div>
+      </div>
+    </div>
+
+    <!-- PRESET EDITOR MODAL -->
+    <div id="preset-modal" class="modal">
+      <div class="modal-content">
+        <div class="modal-header">
+          <span id="preset-modal-title">PRESET BEWERKEN</span>
+          <span onclick="closeModals()" style="cursor:pointer;">✕</span>
+        </div>
+        <form id="preset-form" style="display: flex; flex-direction: column; gap: 10px;">
+          <input type="hidden" id="preset-id">
+          <input type="text" id="preset-name" placeholder="Naam (bijv. Werk)" required>
+          <div class="switch-container" style="margin:0;">
+             <div id="p-mode-business" class="switch-opt active" onclick="setPresetMode('business')">Zakelijk</div>
+             <div id="p-mode-private" class="switch-opt" onclick="setPresetMode('private')">Privé</div>
+          </div>
+          <input type="text" id="preset-start" placeholder="Startadres (Optioneel)">
+          <input type="text" id="preset-end" placeholder="Eindadres (Optioneel)">
+          <div style="display:flex; gap:10px; margin-top:10px;">
+            <button type="button" id="delete-preset-btn" class="btn-preset" style="background:var(--danger-color); color:white; flex:1;">Verwijder</button>
+            <button type="submit" class="btn-preset" style="background:var(--accent-color); color:white; flex:2;">Opslaan</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- TRIP FINISH MODAL -->
+    <div id="finish-trip-modal" class="modal">
+      <div class="modal-content">
+        <div class="modal-header">
+          <span>RIT AFRONDEN</span>
+          <!-- No close X here, user must finish or cancel logic handles it -->
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 15px;">
+           <div style="text-align:center; font-family:var(--font-dash); font-size:1.5rem; color:var(--highlight-color);">
+             <span id="finish-dist">0.0</span> km
+           </div>
+           
+           <label style="color:var(--text-muted); font-size:0.8rem;">Startadres</label>
+           <input type="text" id="finish-start-addr">
+           
+           <label style="color:var(--text-muted); font-size:0.8rem;">Eindadres</label>
+           <input type="text" id="finish-end-addr">
+
+           <!-- Deviation Toggle -->
+           <div style="background:rgba(255,255,255,0.05); padding:10px; border-radius:8px;">
+             <label style="display:flex; align-items:center; gap:10px; cursor:pointer;">
+               <input type="checkbox" id="deviation-check" style="width:auto;">
+               <span style="color:var(--highlight-color); font-weight:bold;">Afwijkende Route?</span>
+             </label>
+             
+             <div id="deviation-fields" class="hidden" style="margin-top:10px; display:flex; flex-direction:column; gap:8px;">
+                <input type="number" id="deviation-km" placeholder="Extra KM's (bijv. 5)" step="0.1">
+                <select id="deviation-reason" style="padding:10px; border-radius:8px; background:rgba(0,0,0,0.3); color:white; border:1px solid var(--surface-color);">
+                  <option value="">Kies reden...</option>
+                  <option value="File">File</option>
+                  <option value="Wegwerkzaamheden">Wegwerkzaamheden</option>
+                  <option value="Omleiding">Omleiding</option>
+                  <option value="Tanken/Laden">Tanken/Laden</option>
+                  <option value="Overig">Overig</option>
+                </select>
+             </div>
+           </div>
+
+           <div style="display:flex; gap:10px; margin-top:10px;">
+             <button id="cancel-finish-btn" class="btn-preset" style="background:var(--surface-color); flex:1;">Annuleren</button>
+             <button id="confirm-finish-btn" class="btn-preset" style="background:var(--accent-color); color:white; flex:2;">Opslaan</button>
+           </div>
         </div>
       </div>
     </div>

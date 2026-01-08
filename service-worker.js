@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ritten-v2-mustang';
+const CACHE_NAME = 'ritten-app-mustang-v3';
 const ASSETS = [
   './',
   './index.html',

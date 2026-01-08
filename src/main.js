@@ -7,6 +7,7 @@ const els = {
   app: document.getElementById('app'),
   statusText: document.getElementById('status-text'),
   liveDistance: document.getElementById('live-distance'),
+  odometerDisplay: document.getElementById('odometer-display'),
   timer: document.getElementById('timer'),
   limitBar: document.getElementById('limit-bar'),
   limitText: document.getElementById('limit-text'),
@@ -16,21 +17,37 @@ const els = {
   addPresetBtn: document.getElementById('add-preset-btn'),
   historyBtn: document.getElementById('history-btn'),
   settingsBtn: document.getElementById('settings-btn'),
+  
+  // Modals
   historyModal: document.getElementById('history-modal'),
   historyList: document.getElementById('history-list'),
-  modeBusiness: document.getElementById('mode-business'),
-  modePrivate: document.getElementById('mode-private')
+  
+  presetModal: document.getElementById('preset-modal'),
+  presetForm: document.getElementById('preset-form'),
+  
+  finishModal: document.getElementById('finish-trip-modal'),
+  finishDist: document.getElementById('finish-dist'),
+  finishStartAddr: document.getElementById('finish-start-addr'),
+  finishEndAddr: document.getElementById('finish-end-addr'),
+  deviationCheck: document.getElementById('deviation-check'),
+  deviationFields: document.getElementById('deviation-fields'),
+  deviationKm: document.getElementById('deviation-km'),
+  deviationReason: document.getElementById('deviation-reason'),
+  cancelFinishBtn: document.getElementById('cancel-finish-btn'),
+  confirmFinishBtn: document.getElementById('confirm-finish-btn')
 };
 
 // State
 let watchId = null;
 let timerInterval = null;
 let currentMode = 'business';
+let pendingTrip = null; // Used during finishing flow
 
 // Initialization
 function init() {
   renderPresets();
   updateStats();
+  updateOdometerUI();
   
   // Check active trip
   const activeTrip = Store.getActiveTrip();
@@ -46,21 +63,42 @@ function init() {
 
   // Event Listeners
   els.mainBtn.addEventListener('click', handleMainAction);
-  els.addPresetBtn.addEventListener('click', handleAddPreset);
+  els.addPresetBtn.addEventListener('click', () => openPresetEditor(null)); // New preset
   els.historyBtn.addEventListener('click', openHistory);
   els.settingsBtn.addEventListener('click', openSettings);
   
-  // Listen for mode changes from HTML toggle
+  // Preset Modal
+  els.presetForm.addEventListener('submit', handleSavePreset);
+  document.getElementById('delete-preset-btn').addEventListener('click', handleDeletePreset);
+  
+  // Finish Modal
+  els.deviationCheck.addEventListener('change', (e) => {
+    e.target.checked ? els.deviationFields.classList.remove('hidden') : els.deviationFields.classList.add('hidden');
+  });
+  els.cancelFinishBtn.addEventListener('click', cancelFinish);
+  els.confirmFinishBtn.addEventListener('click', confirmFinish);
+  
+  // Setup Preset Editor Mode Toggles
+  window.setPresetMode = (mode) => {
+    document.querySelectorAll('#preset-form .switch-opt').forEach(el => el.classList.remove('active'));
+    document.getElementById(`p-mode-${mode}`).classList.add('active');
+    els.presetForm.dataset.mode = mode;
+  };
+
+  // HTML Mode Toggles
   window.addEventListener('mode-change', (e) => {
     currentMode = e.detail;
     if (Store.getActiveTrip()) {
-      // Update running trip mode?
-      // For now, lock mode during trip or update? Let's update.
       const trip = Store.getActiveTrip();
       trip.type = currentMode;
       Store.saveActiveTrip(trip);
     }
   });
+
+  // Global Close
+  window.closeModals = () => {
+    document.querySelectorAll('.modal').forEach(el => el.classList.remove('visible'));
+  };
 }
 
 // --- CORE ---
@@ -75,6 +113,7 @@ async function handleMainAction() {
     try {
       const pos = await Geo.getCurrentPosition();
       const address = await Geo.getAddress(pos.coords.latitude, pos.coords.longitude);
+      const settings = Store.getSettings();
       
       const trip = {
         id: Date.now().toString(),
@@ -82,6 +121,7 @@ async function handleMainAction() {
         startLat: pos.coords.latitude,
         startLon: pos.coords.longitude,
         startAddress: address,
+        startOdometer: settings.odometer, // Use stored odometer
         distance: 0,
         type: currentMode,
         lastLat: pos.coords.latitude,
@@ -97,7 +137,7 @@ async function handleMainAction() {
       resetUI();
     }
   } else {
-    // STOP
+    // STOP -> Trigger Finish Flow
     stopTrip();
   }
 }
@@ -125,67 +165,113 @@ async function stopTrip() {
       );
     } catch (e) { console.warn('OSRM failed', e); }
 
-    // Logic: Use OSRM if it's > 0 (it's usually more accurate than raw GPS jitter for driving)
-    // Or propose the larger of the two? 
-    // User specifically asked for "obv start en eind locatie? dat hij dan de google maps km's pakt"
-    // So default to OSRM calculated distance.
+    // Use OSRM if valid, else GPS
     const proposedDist = calculatedDist > 0 ? calculatedDist : trip.distance;
+    trip.distance = proposedDist; // Preliminary
     
-    // Confirmation Prompt
-    const finalDist = prompt(
-      `Rit Voltooid.\n\nStart: ${trip.startAddress}\nEind: ${trip.endAddress}\n\nGPS: ${trip.distance.toFixed(1)} km\nSlimme Berekening: ${calculatedDist.toFixed(1)} km\n\nBevestig km:`, 
-      proposedDist.toFixed(1)
-    );
-
-    if (finalDist === null) {
-      resumeTrip(trip); // Cancel
-      return;
-    }
-
-    trip.distance = parseFloat(finalDist.replace(',', '.'));
-    
-    // Save & Sync
-    Sync.syncTrip(trip);
-    Store.clearActiveTrip();
-    Store.addToHistory(trip);
-    
-    updateStats();
-    resetUI();
+    // OPEN FINISH MODAL
+    pendingTrip = trip;
+    populateFinishModal(trip);
+    els.finishModal.classList.add('visible');
     
   } catch (e) {
     console.error(e);
     alert('Fout bij afronden.');
-    resetUI(); // Fallback
+    resetUI(); 
   }
 }
+
+function populateFinishModal(trip) {
+  els.finishDist.textContent = trip.distance.toFixed(1);
+  els.finishStartAddr.value = trip.startAddress || '';
+  els.finishEndAddr.value = trip.endAddress || '';
+  
+  // Reset deviation
+  els.deviationCheck.checked = false;
+  els.deviationFields.classList.add('hidden');
+  els.deviationKm.value = '';
+  els.deviationReason.value = '';
+}
+
+function cancelFinish() {
+  els.finishModal.classList.remove('visible');
+  if (pendingTrip) {
+    // If we cancel finishing, we effectively resume the trip?
+    // Or do we just close the modal and stay "stopped" but pending?
+    // For safety: Resume tracking
+    resumeTrip(pendingTrip);
+  }
+}
+
+function confirmFinish() {
+  if (!pendingTrip) return;
+
+  const trip = pendingTrip;
+  
+  // Capture Inputs
+  trip.startAddress = els.finishStartAddr.value;
+  trip.endAddress = els.finishEndAddr.value;
+  
+  // Deviation Logic
+  let extraKm = 0;
+  if (els.deviationCheck.checked) {
+    extraKm = parseFloat(els.deviationKm.value) || 0;
+    trip.deviationKm = extraKm;
+    trip.deviationReason = els.deviationReason.value;
+  }
+  
+  // Final Distance
+  trip.distance += extraKm;
+  
+  // Odometer Logic
+  const settings = Store.getSettings();
+  trip.startOdometer = settings.odometer || 0;
+  trip.endOdometer = trip.startOdometer + trip.distance;
+  
+  // Update Global Odometer
+  settings.odometer = trip.endOdometer;
+  Store.saveSettings(settings);
+  
+  // Save & Sync
+  Sync.syncTrip(trip);
+  Store.clearActiveTrip();
+  Store.addToHistory(trip);
+  
+  updateStats();
+  resetUI();
+  updateOdometerUI();
+  
+  els.finishModal.classList.remove('visible');
+  pendingTrip = null;
+}
+
 
 // --- TRACKING ---
 
 function resumeTrip(trip) {
   setUIState('running');
-  // Restore switch state
   window.setMode(trip.type);
   currentMode = trip.type;
-  
   els.startLoc.value = trip.startAddress;
   
   // Timer
+  if (timerInterval) clearInterval(timerInterval);
   timerInterval = setInterval(() => {
     const output = getTimerString(trip.startTime);
     els.timer.textContent = output;
   }, 1000);
 
   // Geo
+  if (watchId) Geo.stopWatching(watchId);
   watchId = Geo.watchPosition((pos) => {
     const { latitude, longitude } = pos.coords;
     
-    // Accumulate distance (Raw GPS)
+    // Accumulate distance (Raw GPS) for display
     const active = Store.getActiveTrip();
-    if (!active) return; // Safety
+    if (!active) return; 
 
-    // Basic filter
     const delta = Geo.calculateDistance(active.lastLat, active.lastLon, latitude, longitude);
-    if (delta > 0.02) { // 20m move
+    if (delta > 0.02) { 
        active.distance = (active.distance || 0) + delta;
        active.lastLat = latitude;
        active.lastLon = longitude;
@@ -197,46 +283,164 @@ function resumeTrip(trip) {
 }
 
 function stopTracking() {
-  Geo.stopWatching(watchId);
-  clearInterval(timerInterval);
+  if (watchId) Geo.stopWatching(watchId);
+  if (timerInterval) clearInterval(timerInterval);
 }
+
+// --- PRESETS ---
+
+function renderPresets() {
+  const presets = Store.getPresets();
+  els.presetsContainer.innerHTML = '';
+  
+  presets.forEach(p => {
+    const container = document.createElement('div');
+    container.style.position = 'relative';
+    
+    const btn = document.createElement('button');
+    btn.className = 'btn-preset';
+    btn.textContent = p.name;
+    btn.onclick = () => usePreset(p);
+    
+    // Edit icon
+    const editIcon = document.createElement('div');
+    editIcon.innerHTML = '✎';
+    editIcon.style.cssText = 'position:absolute; top:5px; right:5px; color:var(--text-muted); cursor:pointer; font-size:0.8rem; padding:5px;';
+    editIcon.onclick = (e) => {
+      e.stopPropagation();
+      openPresetEditor(p);
+    };
+    
+    container.appendChild(btn);
+    container.appendChild(editIcon);
+    els.presetsContainer.appendChild(container); // Using container to hold button + icon
+  });
+}
+
+function openPresetEditor(preset) {
+  const isNew = !preset;
+  document.getElementById('preset-modal-title').textContent = isNew ? 'PRESET TOEVOEGEN' : 'PRESET BEWERKEN';
+  els.presetForm.reset();
+  
+  if (!isNew) {
+    document.getElementById('preset-id').value = preset.id;
+    document.getElementById('preset-name').value = preset.name;
+    document.getElementById('preset-start').value = preset.startAddress || '';
+    document.getElementById('preset-end').value = preset.endAddress || '';
+    window.setPresetMode(preset.mode);
+  } else {
+    document.getElementById('preset-id').value = '';
+    window.setPresetMode('business');
+  }
+  
+  els.presetModal.classList.add('visible');
+}
+
+function handleSavePreset(e) {
+  e.preventDefault();
+  const id = document.getElementById('preset-id').value;
+  const name = document.getElementById('preset-name').value;
+  const startAddress = document.getElementById('preset-start').value;
+  const endAddress = document.getElementById('preset-end').value;
+  const mode = els.presetForm.dataset.mode || 'business';
+  
+  const preset = {
+    id: id || Date.now().toString(),
+    name,
+    mode,
+    startAddress,
+    endAddress
+  };
+  
+  Store.savePreset(preset);
+  renderPresets();
+  els.presetModal.classList.remove('visible');
+}
+
+function handleDeletePreset() {
+  const id = document.getElementById('preset-id').value;
+  if (id) {
+    if (confirm('Preset verwijderen?')) {
+      Store.deletePreset(id);
+      renderPresets();
+      els.presetModal.classList.remove('visible');
+    }
+  }
+}
+
+function usePreset(preset) {
+  // Use preset addresses
+  // In this logic, we probably want to Start a trip with these details, 
+  // OR just log it directly if it's a "fixed route"?
+  // The user requirement said: "ik wil ook de start- en eind kilometerstand vastleggen... Deze moet ook slim voorgezet worden"
+  // If we start a fresh trip using a preset, we use the start Address?
+  // Let's assume using a preset STARTS a trip with pre-filled addresses but tracks GPS/distance normally?
+  // OR is it a "Quick Log" feature? 
+  // "automatisch ingevuld worden met het adres van de presets"
+  
+  // Let's make "Use Preset" = START TRIP with address prefilled ? 
+  // Or "Log trip immediately"? 
+  // Usually Presets in this context mean "Common Routes".
+  // Let's Prompt for distance if it's a manual log, OR start driving.
+  // Given previous logic was "Log Immediately", let's keep that but upgrade it to the new Modal flow?
+  
+  // Implementation: Open Finish Modal immediately with pre-filled data?
+  const settings = Store.getSettings();
+  
+  const trip = {
+    id: Date.now().toString(),
+    startTime: Date.now(),
+    endTime: Date.now(),
+    startAddress: preset.startAddress || 'Start',
+    endAddress: preset.endAddress || 'Eind',
+    distance: 0, // Prompt for it
+    startOdometer: settings.odometer,
+    type: preset.mode,
+    isPreset: true // Flag
+  };
+  
+  pendingTrip = trip;
+  populateFinishModal(trip);
+  // Focus distance input/display? We need to allow editing distance in the finish modal?
+  // The finish modal shows distance as TEXT. We need an input if it's a preset log!
+  // Let's prompt for distance FIRST, then show modal?
+  
+  const distStr = prompt(`Afstand voor "${preset.name}" (km):`, '10');
+  if (!distStr) return;
+  trip.distance = parseFloat(distStr.replace(',', '.'));
+  
+  // Now show modal for confirmation/deviations
+  populateFinishModal(trip);
+  els.finishModal.classList.add('visible');
+}
+
 
 // --- UI HELPERS ---
 
 function setUIState(state) {
-  // Always enable button when state settles
   els.mainBtn.disabled = false;
 
   if (state === 'running') {
     els.statusText.textContent = 'RIT WORDT GELOGD';
     els.timer.classList.remove('hidden');
-    
     els.mainBtn.classList.remove('start');
     els.mainBtn.classList.add('stop');
     els.mainBtn.innerHTML = '<span>MOTOR STOPPEN</span>';
-    
-    // Hide presets during drive? Maybe.
-    // els.presetsContainer.parentElement.classList.add('hidden');
   } else {
-    // Idle
     els.statusText.textContent = 'KLAAR VOOR VERTREK';
     els.timer.classList.add('hidden');
     els.liveDistance.textContent = '0.0';
-    
     els.mainBtn.classList.remove('stop');
     els.mainBtn.classList.add('start');
     els.mainBtn.innerHTML = '<span>MOTOR STARTEN</span>';
-    
     els.startLoc.value = '';
-    // els.presetsContainer.parentElement.classList.remove('hidden');
   }
 }
 
 function resetUI() {
   stopTracking();
   setUIState('idle');
-  // Default to business?
-  // window.setMode('business');
+  updateOdometerUI();
 }
 
 function setBtnState(state, text) {
@@ -248,13 +452,16 @@ function updateStats() {
   const settings = Store.getSettings();
   const limit = 500;
   const current = settings.privateKmYear || 0;
-  
   const pct = Math.min((current / limit) * 100, 100);
   els.limitBar.style.width = `${pct}%`;
   els.limitText.textContent = `${Math.round(current)} / ${limit} km`;
-  
   if (pct >= 90) els.limitBar.style.backgroundColor = 'var(--danger-color)';
   else els.limitBar.style.backgroundColor = 'var(--highlight-color)';
+}
+
+function updateOdometerUI() {
+  const settings = Store.getSettings();
+  els.odometerDisplay.textContent = Math.floor(settings.odometer || 0).toString().padStart(6, '0');
 }
 
 function getTimerString(startTime) {
@@ -265,96 +472,57 @@ function getTimerString(startTime) {
   return `${hrs}:${mins}:${secs}`;
 }
 
-// --- PRESETS ---
-
-function renderPresets() {
-  const presets = Store.getPresets();
-  els.presetsContainer.innerHTML = '';
-  
-  presets.forEach(p => {
-    const btn = document.createElement('button');
-    btn.className = 'btn-preset';
-    btn.textContent = p.name;
-    btn.onclick = () => usePreset(p);
-    
-    els.presetsContainer.appendChild(btn);
-  });
-}
-
-async function handleAddPreset() {
-  const name = prompt('Naam voor nieuwe preset (bijv. "Werk - Klant"):');
-  if (!name) return;
-  
-  const mode = confirm('Is dit een PRIVÉ rit? (Annuleer voor Zakelijk)') ? 'private' : 'business';
-  
-  Store.savePreset({ name, mode });
-  renderPresets();
-}
-
-function usePreset(preset) {
-  // Preset = Manual Entry essentially, OR auto-start?
-  // User asked for "Direct een rit loggen met vooringestelde afstanden" implies LOGGING immediately.
-  const distStr = prompt(`Afstand voor "${preset.name}" (km):`, '10');
-  if (!distStr) return;
-  
-  const dist = parseFloat(distStr.replace(',', '.'));
-  
-  const trip = {
-    id: Date.now().toString(),
-    startTime: Date.now(),
-    endTime: Date.now(),
-    startAddress: 'Preset Start',
-    endAddress: preset.name,
-    distance: dist,
-    type: preset.mode
-  };
-  
-  Sync.syncTrip(trip);
-  Store.addToHistory(trip);
-  updateStats();
-  
-  alert(`Rit "${preset.name}" (${dist} km) opgeslagen!`);
-}
-
-// --- HISTORY / SETTINGS ---
-
 function openHistory() {
-  const history = Store.getHistory();
-  els.historyList.innerHTML = '';
-  
-  if (history.length === 0) {
-    els.historyList.innerHTML = '<div style="padding:20px; text-align:center; color:gray;">Geen ritten.</div>';
-  } else {
-    history.forEach(trip => {
-      const date = new Date(trip.startTime).toLocaleDateString();
-      const div = document.createElement('div');
-      div.className = 'list-item';
-      div.innerHTML = `
-        <div>
-          <div style="font-weight:bold; color:white;">${date}</div>
-          <div style="font-size:0.8rem; color:gray;">${trip.endAddress || 'Onbekend'}</div>
-        </div>
-        <div style="text-align:right;">
-          <div style="color:${trip.type === 'private' ? 'var(--danger-color)' : 'var(--highlight-color)'}">
-            ${trip.type === 'private' ? 'PRIVÉ' : 'ZAKELIJK'}
+    const history = Store.getHistory();
+    els.historyList.innerHTML = '';
+    
+    if (history.length === 0) {
+      els.historyList.innerHTML = '<div style="padding:20px; text-align:center; color:gray;">Geen ritten.</div>';
+    } else {
+      history.forEach(trip => {
+        const date = new Date(trip.startTime).toLocaleDateString();
+        // Show deviation icon/text if present
+        const devInfo = trip.deviationKm ? `<br><small style="color:orange;">⚠ +${trip.deviationKm}km (${trip.deviationReason})</small>` : '';
+        
+        const div = document.createElement('div');
+        div.className = 'list-item';
+        div.innerHTML = `
+          <div>
+            <div style="font-weight:bold; color:white;">${date}</div>
+            <div style="font-size:0.8rem; color:gray;">${trip.startAddress || '?'} ➝ ${trip.endAddress || '?'}</div>
+            ${devInfo}
           </div>
-          <div style="font-weight:bold;">${Number(trip.distance).toFixed(1)} km</div>
-        </div>
-      `;
-      els.historyList.appendChild(div);
-    });
-  }
-  
-  els.historyModal.classList.add('visible');
+          <div style="text-align:right;">
+             <div style="color:${trip.type === 'private' ? 'var(--danger-color)' : 'var(--highlight-color)'}">
+              ${trip.type === 'private' ? 'PRIVÉ' : 'ZAKELIJK'}
+            </div>
+            <div style="font-weight:bold;">${Number(trip.distance).toFixed(1)} km</div>
+          </div>
+        `;
+        els.historyList.appendChild(div);
+      });
+    }
+    
+    els.historyModal.classList.add('visible');
 }
 
 function openSettings() {
   const settings = Store.getSettings();
-  const url = prompt('Google Sheets Webhook URL:', settings.webhookUrl);
-  if (url !== null) {
-    settings.webhookUrl = url;
-    Store.saveSettings(settings);
+  
+  // Simple prompt chain for now (could be a modal later)
+  const code = prompt('Huidige Kilometerstand (Odometer):', settings.odometer);
+  if (code !== null) {
+      settings.odometer = parseInt(code);
+      Store.saveSettings(settings);
+      updateOdometerUI();
   }
+  
+  // URL?
+  // const url = prompt('Google Sheets Webhook URL:', settings.webhookUrl);
+  // if (url !== null) {
+  //   settings.webhookUrl = url;
+  //   Store.saveSettings(settings);
+  // }
 }
 
 // Start
